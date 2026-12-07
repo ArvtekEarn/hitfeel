@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HitFeel for Unreal Engine 5: documentation</title>
+<meta name="description" content="HitFeel documentation: hit-stop, trauma camera shake and critically damped springs for Unreal Engine 5, Blueprint and C++.">
+<style>
+body{font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:52rem;margin:0 auto;padding:1.5rem;color:#1b1d24;background:#fff}
+h1{font-size:1.9rem;margin-bottom:.2rem}h2{margin-top:2.2rem;border-bottom:1px solid #e3e5ea;padding-bottom:.3rem}
+code,pre{font-family:ui-monospace,Consolas,monospace;font-size:.92em;background:#f3f4f7;border-radius:4px}
+code{padding:.1em .3em}pre{padding:.8rem 1rem;overflow:auto}
+table{border-collapse:collapse;width:100%;margin:.6rem 0}td,th{border:1px solid #e3e5ea;padding:.4rem .55rem;text-align:left;vertical-align:top}
+th{background:#f7f8fa}.lead{color:#4a4f5c}nav a{margin-right:1rem}
+@media (prefers-color-scheme:dark){body{background:#15171c;color:#e6e8ee}code,pre{background:#22252d}th{background:#1d2027}td,th,h2{border-color:#30343e}.lead{color:#aab0bd}}
+</style>
+</head>
+<body>
+<h1>HitFeel</h1>
+<p class="lead">Hit-stop, trauma camera shake and critically damped springs for Unreal Engine 5.6, 5.7 and 5.8. Blueprint and C++.</p>
+<nav><a href="#start">Quick start</a><a href="#nodes">Blueprint nodes</a><a href="#tuning">Tuning</a><a href="#cpp">C++</a><a href="#console">Console</a><a href="#faq">FAQ</a></nav>
+
+<h2 id="start">Quick start (2 minutes)</h2>
+<ol>
+<li>Install HitFeel from Fab into your engine, then in your project: <b>Edit → Plugins</b>, search <i>HitFeel</i>, tick it, restart the editor.</li>
+<li>Open the Blueprint where a hit happens (your character, weapon or enemy).</li>
+<li>Right-click → type <b>Impact</b> (category <i>HitFeel</i>) → connect it to your hit event → set <b>Strength</b> between 0 and 1.</li>
+<li>Press Play. Each hit freezes the game for a few hundredths of a second and shakes the camera.</li>
+</ol>
+<p>There is nothing else to set up: HitFeel adds its camera modifier to every local player camera on the first shake.</p>
+
+<h2 id="nodes">Blueprint nodes</h2>
+<table>
+<tr><th>Node</th><th>What it does</th><th>Defaults</th></tr>
+<tr><td><code>Impact(Strength)</code></td><td>One call per hit: hit-stop and camera shake scaled together. Strength 0..1 maps to a 0.03–0.12 s freeze and 0.15–0.6 trauma.</td><td>Strength 0.5</td></tr>
+<tr><td><code>HitStop(Duration, TimeScale)</code></td><td>Freezes (TimeScale 0) or slows the world for <i>Duration</i> real seconds. Overlapping requests keep the strongest; the game's own time dilation is restored afterwards. A safety cap ends any freeze after 0.5 s.</td><td>0.06 s, 0</td></tr>
+<tr><td><code>AddTrauma(Amount)</code></td><td>Adds 0..1 trauma to the camera shake. Shake strength is trauma², so small hits stay subtle and big ones are violent. Trauma decays on its own.</td><td>0.3</td></tr>
+<tr><td><code>SpringFloat(Current, Target, Velocity, SmoothTime, DeltaTime) → value, NewVelocity</code></td><td>Frame-rate independent smoothing that never overshoots (critically damped spring). Store <i>NewVelocity</i> in a variable and pass it back next frame. Good for camera follow, UI bars, recoil recovery.</td><td>—</td></tr>
+<tr><td><code>Get HitFeel Subsystem</code> → <code>SetShakeSettings</code>, <code>GetTrauma</code>, <code>SetDemo</code></td><td>The world subsystem behind the nodes, for tuning and reading the current trauma.</td><td>—</td></tr>
+</table>
+
+<h2 id="tuning">Tuning the shake</h2>
+<p><code>SetShakeSettings</code> on the HitFeel subsystem (for example on Begin Play):</p>
+<table>
+<tr><th>Setting</th><th>Meaning</th><th>Default</th></tr>
+<tr><td>MaxTranslation</td><td>Camera offset in cm at full trauma</td><td>10</td></tr>
+<tr><td>MaxRotationDeg</td><td>Camera rotation in degrees at full trauma</td><td>3</td></tr>
+<tr><td>Frequency</td><td>Noise samples per second; higher is more jittery</td><td>18</td></tr>
+<tr><td>DecayPerSecond</td><td>Trauma lost per second</td><td>1.2</td></tr>
+<tr><td>Exponent</td><td>Shake = trauma ^ Exponent (1–4)</td><td>2</td></tr>
+</table>
+<p>The shake runs on real time, so the camera keeps moving during a hit-stop freeze, which is what makes a hit read as heavy.</p>
+
+<h2 id="cpp">C++</h2>
+<p>Add <code>"HitFeel"</code> to <code>PublicDependencyModuleNames</code> in your <code>.Build.cs</code>, then:</p>
+<pre>#include "HitFeelSubsystem.h"
+
+if (UHitFeelSubsystem* Feel = GetWorld()->GetSubsystem&lt;UHitFeelSubsystem&gt;())
+{
+    Feel->Impact(0.7f);            // or HitStop(0.08f, 0.f) / AddTrauma(0.4f)
+}</pre>
+<p>The maths lives in <code>HitFeelCore.h</code> (namespace <code>hitfeel</code>: <code>TraumaShake</code>, <code>HitStop</code>, <code>SpringFloat</code>, <code>Envelope</code>). It has no engine dependency and is covered by 1,700 unit-test checks, including runs under sanitizers and fast-math.</p>
+
+<h2 id="console">Console commands (Play in editor)</h2>
+<table>
+<tr><td><code>hitfeel.Impact 0.7</code></td><td>Fires one Impact at that strength (0..1).</td></tr>
+<tr><td><code>hitfeel.Demo 1.5</code></td><td>Fires an Impact every 1.5 s, cycling 0.3 / 0.6 / 1.0. <code>hitfeel.Demo 0</code> stops it. Handy to tune by feel.</td></tr>
+</table>
+
+<h2 id="faq">FAQ</h2>
+<p><b>How does hit-stop freeze the game?</b> With global time dilation, the same mechanism as slow motion: whatever runs on game time pauses for the freeze; whatever you tick on real time keeps going.</p>
+<p><b>I already use slow motion.</b> HitFeel saves your time dilation when a freeze starts and puts it back when the freeze ends.</p>
+<p><b>Multiplayer?</b> HitFeel is local feedback: call it on each client where the hit is seen. Hit-stop changes time dilation for the whole world, so in a listen-server game prefer camera shake only (AddTrauma) on the server player.</p>
+<p><b>Split screen?</b> Every local player camera gets the same shake.</p>
+<p><b>Platforms.</b> Pure engine code, no third-party libraries. Built for Win64, Mac and Linux.</p>
+
+<h2>Support</h2>
+<p>Questions and bug reports: through the Fab product page (Questions tab).</p>
+</body>
+</html>
